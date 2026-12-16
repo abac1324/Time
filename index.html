@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Abac Time · Abac Capital</title>
+<style>
+  html,body{margin:0;height:100%;font-family:-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;background:#f4f5f7;color:#1f2733}
+  .wrap{min-height:100%;display:flex;align-items:center;justify-content:center;padding:24px;box-sizing:border-box}
+  .card{background:#fff;border:1px solid #e3e6eb;border-radius:12px;padding:32px 36px;max-width:380px;width:100%;text-align:center;box-shadow:0 2px 12px rgba(20,30,50,.06)}
+  h1{font-size:18px;margin:0 0 6px}
+  p{font-size:14px;color:#5a6474;margin:8px 0 0;line-height:1.45}
+  .spin{width:22px;height:22px;border:3px solid #d8dce4;border-top-color:#1f2733;border-radius:50%;margin:18px auto 0;animation:r 1s linear infinite}
+  @keyframes r{to{transform:rotate(360deg)}}
+  button{margin-top:18px;border:1px solid #1f2733;background:#1f2733;color:#fff;border-radius:6px;padding:9px 16px;font:inherit;font-size:14px;cursor:pointer}
+  button.sec{background:#fff;color:#1f2733}
+  .hide{display:none}
+</style>
+</head>
+<body>
+<div class="wrap"><div class="card">
+  <h1 id="tit">Abac Time</h1>
+  <p id="msg">Conectando con Microsoft…</p>
+  <div class="spin" id="spin"></div>
+  <button id="btnMs" class="hide">Entrar con Microsoft</button>
+  <button id="btnOut" class="sec hide">Salir y entrar con otra cuenta</button>
+</div></div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script>
+/* =====================================================================
+   PUERTA de Abac Time (16-dic-2026)
+   Esta página es lo único que será público. No lleva datos.
+   1) Pide login con Microsoft (Supabase Auth, tenant de Abac).
+   2) Con sesión, baja la app real de un bucket PRIVADO de Supabase Storage.
+      La regla del bucket solo la deja bajar a personas ACTIVAS en People
+      (Supabase de RRHH). Quién ve qué lo decide la propia app.
+   3) Si no hay acceso, no se baja nada y se avisa.
+   ===================================================================== */
+(function(){
+var CONFIG = {
+  SUPABASE_URL: "https://hueledrbhwmznpghpjgv.supabase.co",
+  SUPABASE_KEY: "sb_publishable_Gd95X-ASA5kPEqLH6j107A_cGmgmH4h",   // clave publicable (la misma que ya lleva la app)
+  BUCKET: "apps-privadas",
+  ARCHIVO: "time/index.html"
+};
+  function $(id){ return document.getElementById(id); }
+  function msg(t){ $("msg").textContent = t; }
+  function spin(on){ $("spin").className = on ? "spin" : "spin hide"; }
+  function show(id,on){ $(id).className = ($(id).className.indexOf("sec")>=0?"sec ":"") + (on?"":"hide"); }
+  function authError(){ return /error=/.test(location.hash||"") || /[?&]error=/.test(location.search||""); }
+  function redirectUrl(){ return location.origin + location.pathname; }
+
+  if(!window.supabase){ msg("No se pudo cargar el inicio de sesión. Recarga la página."); spin(false); return; }
+  // misma clave de sesión y flujo que la app (storageKey "abac-time", PKCE): si no, la app no ve la sesión y vuelve a pedir login en bucle.
+  var SB = window.supabase.createClient(CONFIG.SUPABASE_URL, CONFIG.SUPABASE_KEY, { auth:{ storageKey:"abac-time", flowType:"pkce" } });
+
+  function msLogin(force){
+    msg("Conectando con Microsoft…"); spin(true); show("btnMs",false);
+    var opts = { scopes:"email", redirectTo: redirectUrl() };
+    if(force){ opts.queryParams = { prompt:"select_account" }; }
+    SB.auth.signInWithOAuth({ provider:"azure", options: opts });
+  }
+  function salir(){ SB.auth.signOut().then(function(){ msLogin(true); }); }
+  $("btnMs").onclick = function(){ msLogin(false); };
+  $("btnOut").onclick = salir;
+
+  var abierto = false;
+  function abrirApp(session){
+    if(abierto) return; abierto = true;
+    msg("Cargando…"); spin(true);
+    SB.storage.from(CONFIG.BUCKET).download(CONFIG.ARCHIVO).then(function(res){
+      if(res.error || !res.data){
+        abierto = false; spin(false);
+        msg("Tu cuenta (" + (session.user.email||"") + ") no tiene acceso a Abac Time. Pide acceso a un administrador.");
+        show("btnOut",true);
+        return;
+      }
+      return res.data.text().then(function(html){
+        // La app trae su propio login; reutiliza la misma sesión (mismo sitio, mismo almacenamiento).
+        try{ SB.auth.stopAutoRefresh(); }catch(e){}
+        document.open(); document.write(html); document.close();
+      });
+    }).catch(function(){
+      abierto = false; spin(false);
+      msg("No se pudo cargar la app. Revisa la conexión y recarga.");
+      show("btnMs",true);
+    });
+  }
+
+  SB.auth.getSession().then(function(r){
+    var s = r && r.data && r.data.session;
+    if(s){ abrirApp(s); return; }
+    if(authError()){ spin(false); msg("No se pudo iniciar sesión. Inténtalo de nuevo."); show("btnMs",true); return; }
+    msLogin(false);
+  });
+})();
+</script>
+</body>
+</html>
